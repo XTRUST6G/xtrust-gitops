@@ -1,15 +1,16 @@
 # Public entry points. HTTPS ends in front of the cluster, so plain HTTP here.
 #
 #   ed-r04-xtrust-6g.eurodyn.com            -> APISIX (VP-gated)
-#   ed-r04-trust-api-xtrust-6g.eurodyn.com  -> Trust API, listed paths only
+#   ed-r04-trust-api-xtrust-6g.eurodyn.com  -> Trust API, listed paths only,
+#                                              incl. the partner API /external/v1
 #
 # Two hostnames, because the Trust API paths on the APISIX host would tie with
 # its "/" route in Traefik's rule-length priority (Path(`/health`) and
 # PathPrefix(`/`) have the same length).
 #
-# Not published: the partner API /external/v1 (mTLS, port 3443). TLS ends in
-# front of the cluster, which drops the partner's client certificate. It needs
-# TLS passthrough to trust-api-server:3443, to be requested from the admin.
+# The partner API runs without mTLS here (EXTERNAL_MTLS=off in 20-trust-api.yaml):
+# the F5 ends TLS and cannot pass a client certificate on. Partners send an R02
+# token only. See docs/api/README.md in the R04 repository.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -28,9 +29,9 @@ spec:
                 port:
                   number: 9080
 ---
-# Only the holder-facing Trust API endpoints. Everything else stays inside the
-# namespace: /verify-vp (APISIX only), /debug/*, /auth/elevations, /assets*,
-# /contract-info, /companies.
+# Only the holder-facing Trust API endpoints and the partner API. Everything else
+# stays inside the namespace: /verify-vp (APISIX only), /debug/*, /auth/elevations,
+# /assets* (partners reach assets under /external/v1), /contract-info, /companies.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -48,3 +49,4 @@ spec:
           - { path: /auth/de-elevate,       pathType: Exact, backend: { service: { name: trust-api-server, port: { number: 3001 } } } }
           - { path: /onboarding/challenge,  pathType: Exact, backend: { service: { name: trust-api-server, port: { number: 3001 } } } }
           - { path: /onboarding/verify,     pathType: Exact, backend: { service: { name: trust-api-server, port: { number: 3001 } } } }
+          - { path: /external/v1,           pathType: Prefix, backend: { service: { name: trust-api-server, port: { number: 3001 } } } }

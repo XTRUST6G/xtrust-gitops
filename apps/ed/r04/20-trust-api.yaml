@@ -1,5 +1,6 @@
-# Trust API Server: DID resolver, VC/VP verifier, onboarding. APISIX calls its
-# /verify-vp; the holder-facing paths are published in 60-ingress.yaml.
+# Trust API Server: DID resolver, VC/VP verifier, onboarding, partner API. APISIX
+# calls its /verify-vp; the holder paths and /external/v1 are published in
+# 60-ingress.yaml.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -44,7 +45,7 @@ spec:
       containers:
         - name: trust-api
           # Pinned by digest, see 10-hardhat.yaml.
-          image: docker.ramp.eu/xtrust6g/trust-api-server:dev@sha256:94880fcd82865a82d38d2a6669f022182689bd6c58f7a2ce3fdf0a7318dbf168
+          image: docker.ramp.eu/xtrust6g/trust-api-server:dev@sha256:e5447cecf53fe97856adf42ecc9a0f58e4f02697b91b5813c7d0ca71eb600192
           imagePullPolicy: IfNotPresent
           command: ["node", "trust-api-server.js"]
           env:
@@ -52,11 +53,9 @@ spec:
             - { name: PORT,                   value: "3001" }
             - { name: HARDHAT_RPC_URL,        value: "http://hardhat-network:8545" }
             - { name: UNIVERSAL_RESOLVER_URL, value: "https://dev.uniresolver.io/1.0/identifiers" }
-            # Partner API /external/v1: mTLS listener on 3443, certificates from
-            # the trust-api-external-tls Secret. No Secret = listener off. It is
-            # not in this folder yet: see 60-ingress.yaml.
-            - { name: EXTERNAL_PORT,          value: "3443" }
-            - { name: EXTERNAL_TLS_DIR,       value: "/app/external-tls" }
+            # Partner API /external/v1 without client certificates: HTTPS ends at the
+            # F5, which cannot pass one on. The R02 token is the partner check.
+            - { name: EXTERNAL_MTLS,          value: "off" }
           # R02_JWKS_URL / R02_ISSUER / R02_AUDIENCE (R02 Keycloak token check).
           # Add a ConfigMap trust-api-r02 with these keys once R02 publishes its
           # Keycloak. Without it, every call with an R02 token gets 401.
@@ -65,8 +64,6 @@ spec:
           ports:
             - name: http
               containerPort: 3001
-            - name: partner-mtls
-              containerPort: 3443
           readinessProbe:
             httpGet: { path: /health, port: 3001 }
             initialDelaySeconds: 10
@@ -78,17 +75,9 @@ spec:
           volumeMounts:
             - name: config
               mountPath: /app/secure-test-config
-            - name: external-tls
-              mountPath: /app/external-tls
-              readOnly: true
       volumes:
         - name: config
           persistentVolumeClaim: { claimName: r04-config }
-        - name: external-tls
-          secret:
-            secretName: trust-api-external-tls
-            optional: true
-            defaultMode: 0440   # group-readable through fsGroup 1000 (server.key)
 ---
 apiVersion: v1
 kind: Service
@@ -100,6 +89,3 @@ spec:
     - name: http
       port: 3001
       targetPort: 3001
-    - name: partner-mtls
-      port: 3443
-      targetPort: 3443
