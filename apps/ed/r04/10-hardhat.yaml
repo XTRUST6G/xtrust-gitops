@@ -1,0 +1,82 @@
+# Local Ethereum node (anvil). On a fresh chain it deploys the contracts and
+# writes the bootstrap artifacts to the r04-config volume. The chain itself is
+# saved there too (CHAIN_STATE_FILE), so a pod restart keeps every registration.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hardhat-network
+  labels: { app: hardhat-network }
+spec:
+  replicas: 1
+  # First boot compiles the contracts and bootstraps the chain. The readiness
+  # probe allows 60 x 10s = 600s for that, the default progress deadline, so
+  # give the rollout more room than the probe it waits on.
+  progressDeadlineSeconds: 1200
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: hardhat-network }
+  template:
+    metadata:
+      labels: { app: hardhat-network }
+    spec:
+      # The image runs as uid 1000, but a new volume mounts root-owned.
+      # fsGroup makes the volume group-writable for it.
+      securityContext:
+        fsGroup: 1000
+      containers:
+        - name: hardhat
+          # Pinned by digest: :dev moves on every push, and the digest is what
+          # makes Argo CD roll out a new image. After a push, put the new digest
+          # here in a PR (Harbor UI, or the "digest:" line docker push prints).
+          image: docker.ramp.eu/xtrust6g/hardhat-network:dev@sha256:5f3e71e24035f0b6e9998be1020c214a9d0f4f6c2facf41881d00d67cd9ce0bd
+          imagePullPolicy: IfNotPresent
+          command: ["/app/eth.node.entrypoint.sh"]
+          env:
+            - { name: CHAIN_STATE_FILE, value: /app/secure-test-config/anvil-state.json }
+            # Change this value to start a new, empty chain on the next start (e.g. after a
+            # contract change). The old chain is kept on the volume as anvil-state.json.epoch-<old>.
+            - { name: CHAIN_EPOCH, value: "1" }
+          ports:
+            - name: rpc
+              containerPort: 8545
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - >
+                  node -e "const http=require('http');const req=http.request({hostname:'127.0.0.1',port:8545,path:'/',method:'POST',headers:{'Content-Type':'application/json'}},res=>process.exit(res.statusCode>=200&&res.statusCode<500?0:1));req.on('error',()=>process.exit(1));req.write(JSON.stringify({jsonrpc:'2.0',method:'eth_blockNumber',params:[],id:1}));req.end();" >/dev/null
+                  && test -f /app/secure-test-config/.initialized
+                  && test -f /app/secure-test-config/deployment.json
+                  && test -f /app/secure-test-config/random-accounts.json
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            tcpSocket: { port: 8545 }
+            initialDelaySeconds: 60
+            periodSeconds: 30
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { memory: 1536Mi }
+          volumeMounts:
+            - name: config
+              mountPath: /app/secure-test-config
+            - name: vc-output
+              mountPath: /app/vc-output
+      volumes:
+        - name: config
+          persistentVolumeClaim: { claimName: r04-config }
+        - name: vc-output
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hardhat-network
+spec:
+  selector: { app: hardhat-network }
+  ports:
+    - name: rpc
+      port: 8545
+      targetPort: 8545

@@ -1,0 +1,50 @@
+# Public entry points. HTTPS ends in front of the cluster, so plain HTTP here.
+#
+#   ed-r04-xtrust-6g.eurodyn.com            -> APISIX (VP-gated)
+#   ed-r04-trust-api-xtrust-6g.eurodyn.com  -> Trust API, listed paths only
+#
+# Two hostnames, because the Trust API paths on the APISIX host would tie with
+# its "/" route in Traefik's rule-length priority (Path(`/health`) and
+# PathPrefix(`/`) have the same length).
+#
+# Not published: the partner API /external/v1 (mTLS, port 3443). TLS ends in
+# front of the cluster, which drops the partner's client certificate. It needs
+# TLS passthrough to trust-api-server:3443, to be requested from the admin.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: r04-gateway
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: ed-r04-xtrust-6g.eurodyn.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: apisix
+                port:
+                  number: 9080
+---
+# Only the holder-facing Trust API endpoints. Everything else stays inside the
+# namespace: /verify-vp (APISIX only), /debug/*, /auth/elevations, /assets*,
+# /contract-info, /companies.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: r04-trust-api
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: ed-r04-trust-api-xtrust-6g.eurodyn.com
+      http:
+        paths:
+          - { path: /health,                pathType: Exact, backend: { service: { name: trust-api-server, port: { number: 3001 } } } }
+          - { path: /auth/challenge,        pathType: Exact, backend: { service: { name: trust-api-server, port: { number: 3001 } } } }
+          - { path: /auth/holder-challenge, pathType: Exact, backend: { service: { name: trust-api-server, port: { number: 3001 } } } }
+          - { path: /auth/elevate,          pathType: Exact, backend: { service: { name: trust-api-server, port: { number: 3001 } } } }
+          - { path: /auth/de-elevate,       pathType: Exact, backend: { service: { name: trust-api-server, port: { number: 3001 } } } }
+          - { path: /onboarding/challenge,  pathType: Exact, backend: { service: { name: trust-api-server, port: { number: 3001 } } } }
+          - { path: /onboarding/verify,     pathType: Exact, backend: { service: { name: trust-api-server, port: { number: 3001 } } } }

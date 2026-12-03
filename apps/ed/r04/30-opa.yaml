@@ -1,0 +1,67 @@
+# OPA policy engine. policy.rego comes from the opa-policies ConfigMap in
+# configmaps.yaml.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: opa
+  labels: { app: opa }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: opa }
+  template:
+    metadata:
+      labels: { app: opa }
+    spec:
+      containers:
+        - name: opa
+          image: openpolicyagent/opa:1.2.0
+          args:
+            - "run"
+            - "--server"
+            - "--addr=0.0.0.0:8181"
+            - "--log-level=info"
+            # A ConfigMap volume also holds ..data and ..<timestamp> directories.
+            # Without this, OPA loads the policy three times and fails with
+            # "multiple default rules ... found".
+            - "--ignore=..*"
+            - "/policies"
+          ports:
+            - { name: http, containerPort: 8181 }
+          readinessProbe:
+            httpGet: { path: /health, port: 8181 }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 25m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          volumeMounts:
+            - name: policies
+              mountPath: /policies
+      volumes:
+        - name: policies
+          configMap:
+            name: opa-policies
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: opa
+spec:
+  selector: { app: opa }
+  ports:
+    - name: http
+      port: 8181
+      targetPort: 8181
+---
+# apisix.yaml is shared with docker-compose, where OPA is named opa-simple, so
+# the same pods are published under that name too.
+apiVersion: v1
+kind: Service
+metadata:
+  name: opa-simple
+spec:
+  selector: { app: opa }
+  ports:
+    - name: http
+      port: 8181
+      targetPort: 8181

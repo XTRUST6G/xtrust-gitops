@@ -1,0 +1,54 @@
+# Demo resource behind the gateway: reached only through APISIX.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: protected-service-web
+data:
+  index.html: |
+    <!doctype html>
+    <html>
+      <head><meta charset="utf-8"><title>XTRUST protected service</title></head>
+      <body style="font-family:sans-serif;max-width:600px;margin:3em auto;">
+        <h1>✅ Protected service reached</h1>
+        <p>You presented a valid Verifiable Presentation and OPA allowed the request.</p>
+      </body>
+    </html>
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: protected-service-web
+  labels: { app: protected-service-web }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: protected-service-web }
+  template:
+    metadata:
+      labels: { app: protected-service-web }
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:1.27-alpine
+          ports:
+            - { name: http, containerPort: 80 }
+          readinessProbe:
+            httpGet: { path: /, port: 80 }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 25m, memory: 32Mi }
+            limits: { memory: 64Mi }
+          volumeMounts:
+            - { name: html, mountPath: /usr/share/nginx/html/index.html, subPath: index.html }
+      volumes:
+        - name: html
+          configMap: { name: protected-service-web }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: protected-service-web
+spec:
+  selector: { app: protected-service-web }
+  ports:
+    - { name: http, port: 80, targetPort: 80 }

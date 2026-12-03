@@ -1,0 +1,105 @@
+# Trust API Server: DID resolver, VC/VP verifier, onboarding. APISIX calls its
+# /verify-vp; the holder-facing paths are published in 60-ingress.yaml.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: trust-api-server
+  labels: { app: trust-api-server }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: trust-api-server }
+  template:
+    metadata:
+      labels: { app: trust-api-server }
+    spec:
+      # r04-config is ReadWriteOnce, so it attaches to one node only: run on the
+      # node of hardhat-network, or the pod hangs on "Multi-Attach error".
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels: { app: hardhat-network }
+              topologyKey: kubernetes.io/hostname
+      securityContext:
+        fsGroup: 1000
+      initContainers:
+        # Wait until hardhat-network has written its init artifacts.
+        - name: wait-for-hardhat-init
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - >
+              until test -f /app/secure-test-config/deployment.json
+              && test -f /app/secure-test-config/random-accounts.json; do
+              echo "waiting for hardhat-network bootstrap artifacts..."; sleep 5;
+              done; echo "bootstrap artifacts found."
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 32Mi }
+          volumeMounts:
+            - name: config
+              mountPath: /app/secure-test-config
+      containers:
+        - name: trust-api
+          # Pinned by digest, see 10-hardhat.yaml.
+          image: docker.ramp.eu/xtrust6g/trust-api-server:dev@sha256:94880fcd82865a82d38d2a6669f022182689bd6c58f7a2ce3fdf0a7318dbf168
+          imagePullPolicy: IfNotPresent
+          command: ["node", "trust-api-server.js"]
+          env:
+            - { name: NODE_ENV,               value: "production" }
+            - { name: PORT,                   value: "3001" }
+            - { name: HARDHAT_RPC_URL,        value: "http://hardhat-network:8545" }
+            - { name: UNIVERSAL_RESOLVER_URL, value: "https://dev.uniresolver.io/1.0/identifiers" }
+            # Partner API /external/v1: mTLS listener on 3443, certificates from
+            # the trust-api-external-tls Secret. No Secret = listener off. It is
+            # not in this folder yet: see 60-ingress.yaml.
+            - { name: EXTERNAL_PORT,          value: "3443" }
+            - { name: EXTERNAL_TLS_DIR,       value: "/app/external-tls" }
+          # R02_JWKS_URL / R02_ISSUER / R02_AUDIENCE (R02 Keycloak token check).
+          # Add a ConfigMap trust-api-r02 with these keys once R02 publishes its
+          # Keycloak. Without it, every call with an R02 token gets 401.
+          envFrom:
+            - configMapRef: { name: trust-api-r02, optional: true }
+          ports:
+            - name: http
+              containerPort: 3001
+            - name: partner-mtls
+              containerPort: 3443
+          readinessProbe:
+            httpGet: { path: /health, port: 3001 }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 30
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 768Mi }
+          volumeMounts:
+            - name: config
+              mountPath: /app/secure-test-config
+            - name: external-tls
+              mountPath: /app/external-tls
+              readOnly: true
+      volumes:
+        - name: config
+          persistentVolumeClaim: { claimName: r04-config }
+        - name: external-tls
+          secret:
+            secretName: trust-api-external-tls
+            optional: true
+            defaultMode: 0440   # group-readable through fsGroup 1000 (server.key)
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: trust-api-server
+spec:
+  selector: { app: trust-api-server }
+  ports:
+    - name: http
+      port: 3001
+      targetPort: 3001
+    - name: partner-mtls
+      port: 3443
+      targetPort: 3443

@@ -1,0 +1,49 @@
+# APISIX gateway, standalone mode. Every request needs a valid Verifiable
+# Presentation (did-eth-verifier calls the Trust API) and an OPA allow
+# (opa-authz). Config and Lua plugins come from configmaps.yaml.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: apisix
+  labels: { app: apisix }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: apisix }
+  template:
+    metadata:
+      labels: { app: apisix }
+    spec:
+      containers:
+        - name: apisix
+          image: apache/apisix:3.5.0-debian
+          env:
+            - { name: EXTRA_LUA_PATH, value: "/usr/local/apisix/apisix/plugins/?.lua" }
+          ports:
+            - { name: http, containerPort: 9080 }
+          readinessProbe:
+            tcpSocket: { port: 9080 }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          volumeMounts:
+            - { name: apisix-conf,    mountPath: /usr/local/apisix/conf/apisix.yaml, subPath: apisix.yaml }
+            - { name: apisix-conf,    mountPath: /usr/local/apisix/conf/config.yaml, subPath: config.yaml }
+            - { name: apisix-conf,    mountPath: /usr/local/apisix/conf/debug.yaml,  subPath: debug.yaml }
+            - { name: apisix-plugins, mountPath: /usr/local/apisix/apisix/plugins/opa-authz.lua,        subPath: opa-authz.lua }
+            - { name: apisix-plugins, mountPath: /usr/local/apisix/apisix/plugins/did-eth-verifier.lua, subPath: did-eth-verifier.lua }
+      volumes:
+        - name: apisix-conf
+          configMap: { name: apisix-conf }
+        - name: apisix-plugins
+          configMap: { name: apisix-plugins }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: apisix
+spec:
+  selector: { app: apisix }
+  ports:
+    - { name: http, port: 9080, targetPort: 9080 }

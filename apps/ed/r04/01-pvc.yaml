@@ -1,0 +1,17 @@
+# R04 DLT for 6G assets data tokenization (XTRUST-6G). Source and docs:
+# new_XTRUST-self-sovereign-identity-MVP, k8s/README.md. These files are that
+# repository's k8s/ manifests, adapted to the rules of this repository.
+#
+# Shared volume: hardhat-network writes its init artifacts here (deployment.json,
+# random-accounts.json, did-registry.json, asset-registry.json, ...), and
+# trust-api-server reads them at startup.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: r04-config
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 500Mi
