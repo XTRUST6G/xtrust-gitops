@@ -13,6 +13,16 @@ data:
         <p>You presented a valid Verifiable Presentation and OPA allowed the request.</p>
       </body>
     </html>
+  # Served at /secure/secure.html: the path OPA opens to accessLevel "employee".
+  secure.html: |
+    <!doctype html>
+    <html>
+      <head><meta charset="utf-8"><title>XTRUST secure page</title></head>
+      <body style="font-family:sans-serif;max-width:600px;margin:3em auto;">
+        <h1>✅ Secure page reached</h1>
+        <p>OPA allowed your employee credential for GET /secure.</p>
+      </body>
+    </html>
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -39,10 +49,14 @@ spec:
             requests: { cpu: 25m, memory: 32Mi }
             limits: { memory: 64Mi }
           volumeMounts:
-            - { name: html, mountPath: /usr/share/nginx/html/index.html, subPath: index.html }
+            - { name: html, mountPath: /usr/share/nginx/html }
       volumes:
         - name: html
-          configMap: { name: protected-service-web }
+          configMap:
+            name: protected-service-web
+            items:
+              - { key: index.html, path: index.html }
+              - { key: secure.html, path: secure/secure.html }
 ---
 apiVersion: v1
 kind: Service
