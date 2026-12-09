@@ -1,0 +1,44 @@
+# Redis: the Celery broker and result store for XAI Manager's background
+# explanations. Nothing in it needs to survive a restart.
+apiVersion: v1
+kind: Service
+metadata:
+  name: xai-redis
+spec:
+  selector:
+    app: xai-redis
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: 6379
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: xai-redis
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: xai-redis
+  template:
+    metadata:
+      labels:
+        app: xai-redis
+        app.kubernetes.io/part-of: xai-manager
+    spec:
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          ports:
+            - containerPort: 6379
+          readinessProbe:
+            exec:
+              command: ["redis-cli", "ping"]
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              memory: 256Mi

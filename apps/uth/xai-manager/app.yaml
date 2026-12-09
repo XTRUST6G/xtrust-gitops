@@ -1,0 +1,147 @@
+# XAI Manager: the Flask web app and its Celery worker, in one pod.
+# They share one volume: the web app saves uploads and models there, and the
+# worker reads them and writes the reports the web app then serves.
+#
+# Models are not in the image: upload them through the web UI. They are kept
+# on the volume (models/), together with uploads/ and reports/.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: xai-manager-data
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: xai-manager-settings
+data:
+  CELERY_BROKER_URL: redis://xai-redis:6379/0
+  CELERY_RESULT_BACKEND: redis://xai-redis:6379/0
+  COOKIE_SECURE: "true"          # the site is served over HTTPS
+  MAX_UPLOAD_MB: "2048"          # some models are over 500 MB
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: xai-manager
+spec:
+  selector:
+    app: xai-manager
+  ports:
+    - name: http
+      port: 80
+      targetPort: 5000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: xai-manager
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate       # the volume can be mounted by one pod at a time
+  selector:
+    matchLabels:
+      app: xai-manager
+  template:
+    metadata:
+      labels:
+        app: xai-manager
+        app.kubernetes.io/part-of: xai-manager
+    spec:
+      containers:
+        - name: web
+          image: ghcr.io/apostolos-valiakos/xai-manager:760fd85
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: xai-secrets, key: POSTGRES_PASSWORD }
+            - name: DATABASE_URL
+              value: postgresql+psycopg2://postgres:$(POSTGRES_PASSWORD)@xai-postgres:5432/XAI
+            - name: SECRET_KEY
+              valueFrom:
+                secretKeyRef: { name: xai-secrets, key: SECRET_KEY }
+            - name: JWT_SECRET_KEY
+              valueFrom:
+                secretKeyRef: { name: xai-secrets, key: JWT_SECRET_KEY }
+          envFrom:
+            - configMapRef:
+                name: xai-manager-settings
+          ports:
+            - containerPort: 5000
+          readinessProbe:
+            httpGet: { path: /health, port: 5000 }
+            periodSeconds: 10
+          startupProbe:          # TensorFlow and Torch take a while to import
+            httpGet: { path: /health, port: 5000 }
+            periodSeconds: 10
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: { path: /health, port: 5000 }
+            periodSeconds: 30
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 250m
+              memory: 1Gi
+            limits:
+              memory: 4Gi
+          volumeMounts:
+            - { name: data, mountPath: /app/models, subPath: models }
+            - { name: data, mountPath: /app/uploads, subPath: uploads }
+            - { name: data, mountPath: /app/reports, subPath: reports }
+        - name: worker
+          image: ghcr.io/apostolos-valiakos/xai-manager:760fd85
+          command: ["celery", "-A", "app.celery", "worker", "--loglevel=info", "--concurrency=1"]
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: xai-secrets, key: POSTGRES_PASSWORD }
+            - name: DATABASE_URL
+              value: postgresql+psycopg2://postgres:$(POSTGRES_PASSWORD)@xai-postgres:5432/XAI
+            - name: SECRET_KEY
+              valueFrom:
+                secretKeyRef: { name: xai-secrets, key: SECRET_KEY }
+            - name: JWT_SECRET_KEY
+              valueFrom:
+                secretKeyRef: { name: xai-secrets, key: JWT_SECRET_KEY }
+          envFrom:
+            - configMapRef:
+                name: xai-manager-settings
+          resources:
+            requests:
+              cpu: 250m
+              memory: 1Gi
+            limits:
+              memory: 4Gi
+          volumeMounts:
+            - { name: data, mountPath: /app/models, subPath: models }
+            - { name: data, mountPath: /app/uploads, subPath: uploads }
+            - { name: data, mountPath: /app/reports, subPath: reports }
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: xai-manager-data
+---
+# Public address. HTTPS is handled in front of the cluster.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: xai-manager
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: uth-xai-manager-xtrust-6g.eurodyn.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: xai-manager
+                port:
+                  number: 80

@@ -1,0 +1,92 @@
+# PENM backend: Flask + Socket.IO under gunicorn (server/Dockerfile).
+# Reached only through the frontend's nginx, which forwards /api/ here.
+#
+# The capture sensor (not deployed yet) will run as a pod in this cluster:
+#   - the sensor posts flows to http://penm-backend:5555/v1/ingest/...
+#     with X-Internal-Token = SECRET_TOKEN from penm-secrets
+#   - this backend calls the sensor's pcap_server.py at SENSOR_URL (penm-settings)
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: penm-backend-data
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 20Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: penm-backend
+spec:
+  selector:
+    app: penm-backend
+  ports:
+    - name: http
+      port: 5555
+      targetPort: 5555
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: penm-backend
+spec:
+  replicas: 1            # Socket.IO clients and the rate limiter live in process memory
+  strategy:
+    type: Recreate       # the volume can be mounted by one pod at a time
+  selector:
+    matchLabels:
+      app: penm-backend
+  template:
+    metadata:
+      labels:
+        app: penm-backend
+        app.kubernetes.io/part-of: penm
+    spec:
+      containers:
+        - name: backend
+          image: ghcr.io/apostolos-valiakos/penm-backend:f1a5146
+          env:
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: penm-secrets, key: DB_PASSWORD }
+            - name: DATABASE_URL
+              value: postgresql://postgres:$(DB_PASSWORD)@penm-postgres:5432/network_analyzer
+            - name: JWT_SECRET_KEY
+              valueFrom:
+                secretKeyRef: { name: penm-secrets, key: JWT_SECRET_KEY }
+            - name: SECRET_TOKEN
+              valueFrom:
+                secretKeyRef: { name: penm-secrets, key: SECRET_TOKEN }
+            - name: ADMIN_USERNAME
+              valueFrom:
+                secretKeyRef: { name: penm-secrets, key: ADMIN_USERNAME }
+            - name: ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: penm-secrets, key: ADMIN_PASSWORD }
+            - name: PORT
+              value: "5555"
+          envFrom:
+            - configMapRef:
+                name: penm-settings      # ALLOWED_ORIGINS, SENSOR_URL, SNAPSHOT_*
+          ports:
+            - containerPort: 5555
+          readinessProbe:
+            tcpSocket: { port: 5555 }
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              memory: 2Gi
+          volumeMounts:
+            - { name: data, mountPath: /app/uploads, subPath: uploads }
+            - { name: data, mountPath: /app/generated_pcaps, subPath: generated_pcaps }
+            - { name: data, mountPath: /app/cluster_analysis, subPath: cluster_analysis }
+            - { name: data, mountPath: /app/results, subPath: results }
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: penm-backend-data

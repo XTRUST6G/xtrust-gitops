@@ -1,0 +1,71 @@
+# PENM web UI: the Nuxt static build served by nginx (root Dockerfile).
+# nginx also forwards /api/ to the backend, so the whole app uses one hostname.
+# The image was built with API_BASE_URL=https://uth-penm-xtrust-6g.eurodyn.com/api;
+# the same values are given here for nginx's Content-Security-Policy.
+apiVersion: v1
+kind: Service
+metadata:
+  name: penm-frontend
+spec:
+  selector:
+    app: penm-frontend
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: penm-frontend
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: penm-frontend
+  template:
+    metadata:
+      labels:
+        app: penm-frontend
+        app.kubernetes.io/part-of: penm
+    spec:
+      containers:
+        - name: frontend
+          image: ghcr.io/apostolos-valiakos/penm-frontend:f1a5146
+          env:
+            - name: API_BASE_URL
+              value: https://uth-penm-xtrust-6g.eurodyn.com/api
+            - name: WS_URL                  # Real Time page: not supported on this cluster
+              value: wss://sensor.invalid
+            - name: BACKEND_UPSTREAM
+              value: http://penm-backend:5555
+          ports:
+            - containerPort: 80
+          readinessProbe:
+            httpGet: { path: /, port: 80 }
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+---
+# Public address. HTTPS is handled in front of the cluster.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: penm
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: uth-penm-xtrust-6g.eurodyn.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: penm-frontend
+                port:
+                  number: 80

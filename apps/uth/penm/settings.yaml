@@ -1,0 +1,15 @@
+# PENM backend settings that are not secret (loaded with envFrom in backend.yaml).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: penm-settings
+data:
+  ALLOWED_ORIGINS: https://uth-penm-xtrust-6g.eurodyn.com
+  # The capture sensor's pcap_server.py (pcap slices, Nmap scans, live role
+  # snapshots). PLACEHOLDER: the sensor is not deployed yet. It will run as a
+  # pod in this cluster behind a Service named penm-sensor; change this if
+  # it gets another name. Set SNAPSHOT_ENABLED to "true" once it runs.
+  SENSOR_URL: "http://penm-sensor:5005"
+  SNAPSHOT_ENABLED: "false"
+  SNAPSHOT_INTERVAL_SECONDS: "300"
+  SNAPSHOT_RETENTION_HOURS: "168"

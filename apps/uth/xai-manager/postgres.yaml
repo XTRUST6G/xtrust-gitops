@@ -1,0 +1,76 @@
+# XAI Manager, University of Thessaly.
+# Source: https://github.com/Apostolos-Valiakos/XAI-Manager
+#
+# PostgreSQL 15. On first start it runs init.sql from the xai-db-init
+# SealedSecret: the app's schema plus the admin user (xai-db-init.yaml).
+apiVersion: v1
+kind: Service
+metadata:
+  name: xai-postgres
+spec:
+  selector:
+    app: xai-postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: xai-postgres
+spec:
+  serviceName: xai-postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: xai-postgres
+  template:
+    metadata:
+      labels:
+        app: xai-postgres
+        app.kubernetes.io/part-of: xai-manager
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:15
+          env:
+            - name: POSTGRES_DB
+              value: XAI
+            - name: POSTGRES_USER
+              value: postgres
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: xai-secrets, key: POSTGRES_PASSWORD }
+            - name: PGDATA                 # a subfolder: the volume root holds lost+found
+              value: /var/lib/postgresql/data/pgdata
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "postgres"]
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+      volumes:
+        - name: init
+          secret:
+            secretName: xai-db-init
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 5Gi
