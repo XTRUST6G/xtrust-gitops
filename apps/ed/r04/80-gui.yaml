@@ -1,0 +1,93 @@
+# R04 registry dashboard (gui/) for the R21 workspace (QLACK web desktop): ledger status,
+# assets with their attestation state, per-asset history, and the transaction audit trail.
+# Read-only: no keys, no transactions.
+#
+# Written for the shared cluster (xtrust-gitops, namespace ed: no namespace here, no Secret).
+# `bash k8s/deploy.sh gitops` copies this file to apps/ed/r04/ there and pins the image
+# digests. The local k3s deploy does not apply it (docker compose runs the dashboard locally).
+# Its route, /r04-dashboard on the Trust API host, is in xtrust-gitops apps/ed/r04/60-ingress.yaml
+# with all the other Ingress rules.
+#
+# QLACK registers the app with appUrl https://ed-r04-trust-api-xtrust-6g.eurodyn.com,
+# appPath /r04-dashboard and proxyAppPath /r04-dashboard/. Its Zuul proxy then forwards
+#   https://workspace.ramp.eu/r04-dashboard/<path>
+#   -> https://ed-r04-trust-api-xtrust-6g.eurodyn.com/r04-dashboard/<path>
+# and passes no token on. So every page logs in itself against the workspace Keycloak
+# (OIDC, public client xtrust-r04-dashboard + PKCE), like QLACK's built-in apps. See gui/README.md.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: xtrust-gui
+  labels: { app: xtrust-gui }
+spec:
+  # One replica: the session key is random per process (gui/app.py).
+  replicas: 1
+  selector:
+    matchLabels: { app: xtrust-gui }
+  template:
+    metadata:
+      labels: { app: xtrust-gui }
+    spec:
+      # r04-config is ReadWriteOnce: run on the node of hardhat-network.
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels: { app: hardhat-network }
+              topologyKey: kubernetes.io/hostname
+      securityContext:
+        fsGroup: 1000
+      initContainers:
+        # The ABIs come from the image the chain runs, so the dashboard decodes what is deployed.
+        - name: abis
+          image: docker.ramp.eu/xtrust6g/hardhat-network:dev@sha256:5f3e71e24035f0b6e9998be1020c214a9d0f4f6c2facf41881d00d67cd9ce0bd
+          command: ["sh", "-c", "cp -r /app/artifacts/contracts/. /abis/"]
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+          volumeMounts:
+            - { name: abis, mountPath: /abis }
+      containers:
+        - name: gui
+          image: docker.ramp.eu/xtrust6g/xtrust-gui:dev@sha256:37c0b2a0c18a2bf4205fc3d8a4abc71bb326be79ab80c3ab4db12d0f51c1e984
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: XTRUST_RPC_URL,            value: "http://hardhat-network:8545" }
+            - { name: XTRUST_GUI_PREFIX,         value: "/r04-dashboard" }
+            # The browser's address: the OIDC callback goes there, through the QLACK proxy.
+            - { name: XTRUST_GUI_PUBLIC_URL,     value: "https://workspace.ramp.eu/r04-dashboard" }
+            - { name: XTRUST_GUI_OIDC_ISSUER,    value: "https://workspace.ramp.eu/auth/realms/master" }
+            - { name: XTRUST_GUI_OIDC_CLIENT_ID, value: "xtrust-r04-dashboard" }
+            # TESTING ONLY, until the Keycloak client exists: set = static-key mode, OIDC off.
+            # The key itself goes in QLACK's Application Path (/r04-dashboard/?key=<key>), with
+            # Proxy Application Path empty (direct iframe). Only its SHA-256 is here. Delete this
+            # line to switch to the Keycloak login; change it to revoke the key.
+            - { name: XTRUST_GUI_ACCESS_KEY_SHA256, value: "89b5061fa95fa79215437c6b5eebecafc5d66b43a09b002d418419704a1bf062" }
+          ports:
+            - name: http
+              containerPort: 5000
+          readinessProbe:
+            httpGet: { path: /r04-dashboard/healthz, port: 5000 }
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 384Mi }
+          volumeMounts:
+            - { name: config, mountPath: /app/did-eth/hardhat/secure-test-config, readOnly: true }
+            - { name: abis,   mountPath: /app/did-eth/hardhat/artifacts/contracts, readOnly: true }
+      volumes:
+        - name: config
+          persistentVolumeClaim: { claimName: r04-config, readOnly: true }
+        - name: abis
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: xtrust-gui
+spec:
+  selector: { app: xtrust-gui }
+  ports:
+    - name: http
+      port: 5000
+      targetPort: 5000

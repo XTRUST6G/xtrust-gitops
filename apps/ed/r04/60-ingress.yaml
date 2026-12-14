@@ -2,7 +2,8 @@
 #
 #   ed-r04-xtrust-6g.eurodyn.com            -> APISIX (VP-gated)
 #   ed-r04-trust-api-xtrust-6g.eurodyn.com  -> Trust API, listed paths only,
-#                                              incl. the partner API /external/v1
+#                                              incl. the partner API /external/v1,
+#                                              and the registry dashboard /r04-dashboard
 #
 # Two hostnames, because the Trust API paths on the APISIX host would tie with
 # its "/" route in Traefik's rule-length priority (Path(`/health`) and
@@ -32,6 +33,8 @@ spec:
 # Only the holder-facing Trust API endpoints and the partner API. Everything else
 # stays inside the namespace: /verify-vp (APISIX only), /debug/*, /auth/elevations,
 # /assets* (partners reach assets under /external/v1), /contract-info, /companies.
+# Plus the registry dashboard (80-gui.yaml) for the R21 workspace, behind its own login:
+# no new DNS name or F5 entry needed.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -50,3 +53,4 @@ spec:
           - { path: /onboarding/challenge,  pathType: Exact, backend: { service: { name: trust-api-server, port: { number: 3001 } } } }
           - { path: /onboarding/verify,     pathType: Exact, backend: { service: { name: trust-api-server, port: { number: 3001 } } } }
           - { path: /external/v1,           pathType: Prefix, backend: { service: { name: trust-api-server, port: { number: 3001 } } } }
+          - { path: /r04-dashboard,         pathType: Prefix, backend: { service: { name: xtrust-gui,       port: { number: 5000 } } } }
