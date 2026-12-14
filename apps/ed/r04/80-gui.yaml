@@ -37,6 +37,9 @@ spec:
               topologyKey: kubernetes.io/hostname
       securityContext:
         fsGroup: 1000
+      # No service-link env vars: the Service xtrust-gui would inject XTRUST_GUI_PORT=tcp://<ip>:5000,
+      # which clashes with the dashboard's own XTRUST_GUI_PORT. Services are reached by DNS name.
+      enableServiceLinks: false
       initContainers:
         # The ABIs come from the image the chain runs, so the dashboard decodes what is deployed.
         - name: abis
