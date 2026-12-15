@@ -2,14 +2,45 @@
 # from simple-apisix-opa/. Do not edit here: change the source files and rerun it.
 apiVersion: v1
 data:
+  data.json: |
+    {
+      "xtrust": {
+        "asset_policy": {
+          "admitted_attestation_statuses": ["Approved"],
+          "default_min_assurance": 0,
+          "min_assurance_by_path": {
+            "api/assets": 1
+          }
+        }
+      }
+    }
   policy.rego: |
     package httpapi.authz
 
     import future.keywords.in
 
+    # ── Decision ─────────────────────────────────────────────────────────
+    # Each grant rule adds its reason to allow_reasons. One complete `allow` rule reads the set, so
+    # a request that matches several grants (e.g. an asset operator reading api/assets) no longer
+    # makes OPA fail with eval_conflict_error, which the gateway returned as a 500.
+
     default allow = {
         "allow": false,
         "reason": "Not allowed"
+    }
+
+    allow = {"allow": true, "reason": concat("; ", allow_reasons)} if {
+        count(allow_reasons) > 0
+    }
+
+    allow = {"allow": false, "reason": deny_reason} if {
+        count(allow_reasons) == 0
+    }
+
+    default deny_reason = "Not allowed"
+
+    deny_reason = concat("; ", asset_denials) if {
+        count(asset_denials) > 0
     }
 
     # ── Common verification checks ────────────────────────────────────────
@@ -76,7 +107,7 @@ data:
     # ── Standard access rules (with time enforcement) ────────────────────
 
     # Allow admin access_level
-    allow = {"allow": true, "reason": "Access level is admin"} if {
+    allow_reasons contains "Access level is admin" if {
         base_verified
         time_checks_pass
         some i
@@ -84,7 +115,7 @@ data:
     }
 
     # Allow employee access for GET requests to /secure path
-    allow = {"allow": true, "reason": "Employee access granted for GET /secure"} if {
+    allow_reasons contains "Employee access granted for GET /secure" if {
         base_verified
         time_checks_pass
         input.method == "GET"
@@ -97,7 +128,7 @@ data:
     # ── JIT Elevated access rules (UR_03) ────────────────────────────────
 
     # Elevated-admin: full access but time-bounded and business-hours only
-    allow = {"allow": true, "reason": "Elevated admin access granted (JIT)"} if {
+    allow_reasons contains "Elevated admin access granted (JIT)" if {
         base_verified
         time_checks_pass
         is_business_hours
@@ -108,7 +139,7 @@ data:
     }
 
     # Elevated-operator: read/write + configure, business hours only
-    allow = {"allow": true, "reason": "Elevated operator access granted (JIT)"} if {
+    allow_reasons contains "Elevated operator access granted (JIT)" if {
         base_verified
         time_checks_pass
         is_business_hours
@@ -126,7 +157,7 @@ data:
     }
 
     # Manager access level (non-elevated, can request elevation)
-    allow = {"allow": true, "reason": "Manager access granted"} if {
+    allow_reasons contains "Manager access granted" if {
         base_verified
         time_checks_pass
         some i
@@ -135,18 +166,24 @@ data:
 
     # ── 6G Asset-based access rules ──────────────────────────────────────
 
-    # Allow asset-operator with matching assetDid
-    allow = {"allow": true, "reason": "Asset operator access granted"} if {
+    # An asset-operator credential grants access only while the asset it names is admitted:
+    # active on-chain, still owned by the controller the VC names, with an admitted attestation
+    # verdict and enough assurance for the path (asset_admitted, below). Thresholds come from
+    # data.json (data.xtrust.asset_policy); without that document no asset is admitted.
+
+    # Asset operator: any path except writes under api/assets
+    allow_reasons contains "Asset operator access granted" if {
         base_verified
         time_checks_pass
-        some i
-        input.claims.credentials[i].access_level == "asset-operator"
-        input.claims.credentials[i].asset_did != null
-        input.claims.asset_active == true
+        not is_asset_write
+        some cred in input.claims.credentials
+        cred.access_level == "asset-operator"
+        asset_admitted(cred)
     }
 
-    # Allow asset monitoring (read-only) for any asset-operator credential holder
-    allow = {"allow": true, "reason": "Asset monitoring access granted"} if {
+    # Asset monitoring (read-only) stays open to any asset-operator credential, so an operator can
+    # watch an asset that is not admitted yet (Unattested, Pending) or no longer (deactivated).
+    allow_reasons contains "Asset monitoring access granted" if {
         base_verified
         time_checks_pass
         input.method == "GET"
@@ -155,16 +192,99 @@ data:
         input.claims.credentials[i].access_level == "asset-operator"
     }
 
-    # Allow asset configuration (write) only if the credential includes "configure" permission
-    allow = {"allow": true, "reason": "Asset configuration access granted"} if {
+    # Asset configuration (write): the "configure" permission and an admitted asset
+    allow_reasons contains "Asset configuration access granted" if {
         base_verified
         time_checks_pass
+        is_asset_write
+        some cred in input.claims.credentials
+        cred.access_level == "asset-operator"
+        has_permission(cred, "configure")
+        asset_admitted(cred)
+    }
+
+    is_asset_write if {
         input.method == "POST"
         startswith(input.path, "api/assets")
-        some i
-        input.claims.credentials[i].access_level == "asset-operator"
-        has_permission(input.claims.credentials[i], "configure")
     }
+
+    asset_policy := data.xtrust.asset_policy
+
+    # On-chain checks (from /verify-vp, via did-eth-verifier.lua) for the token a credential names
+    asset_checks_for(cred) := {c |
+        some c in input.claims.asset_checks
+        to_number(c.token_id) == to_number(cred.asset_token_id)
+    }
+
+    asset_admitted(cred) if {
+        some c in asset_checks_for(cred)
+        c.active == true
+        c.controller_matches == true
+        c.asset_did_matches == true
+        c.attestation_status in asset_policy.admitted_attestation_statuses
+        c.assurance_level >= asset_min_assurance
+    }
+
+    # Minimum assurance for this path: the longest matching prefix in min_assurance_by_path, else
+    # default_min_assurance. Paths have no leading slash (see opa-authz.lua).
+    asset_path_prefixes := {p |
+        some p, _ in asset_policy.min_assurance_by_path
+        startswith(input.path, p)
+    }
+
+    asset_min_assurance := asset_policy.min_assurance_by_path[p] if {
+        some p in asset_path_prefixes
+        count(p) == max({count(q) | some q in asset_path_prefixes})
+    }
+
+    asset_min_assurance := asset_policy.default_min_assurance if {
+        count(asset_path_prefixes) == 0
+    }
+
+    # Why an asset-operator credential was refused; returned as the deny reason when nothing allows.
+    asset_denials contains msg if {
+        some cred in input.claims.credentials
+        cred.access_level == "asset-operator"
+        not asset_admitted(cred)
+        msg := asset_denial(cred)
+    }
+
+    asset_denials contains "Asset configuration needs the \"configure\" permission" if {
+        is_asset_write
+        some cred in input.claims.credentials
+        cred.access_level == "asset-operator"
+        asset_admitted(cred)
+        not has_permission(cred, "configure")
+    }
+
+    asset_denial(cred) := "No asset policy loaded (data.xtrust.asset_policy)" if {
+        not asset_policy
+    } else := msg if {
+        count(asset_checks_for(cred)) == 0
+        msg := sprintf("Asset token %v was not checked on-chain", [cred.asset_token_id])
+    } else := msg if {
+        some c in asset_checks_for(cred)
+        c.active != true
+        msg := sprintf("Asset token %v is not active on-chain", [c.token_id])
+    } else := msg if {
+        some c in asset_checks_for(cred)
+        c.controller_matches != true
+        msg := sprintf("Asset token %v is no longer owned by the controller the credential names", [c.token_id])
+    } else := msg if {
+        some c in asset_checks_for(cred)
+        c.asset_did_matches != true
+        msg := sprintf("Credential assetDid does not match asset token %v", [c.token_id])
+    } else := msg if {
+        some c in asset_checks_for(cred)
+        not c.attestation_status in asset_policy.admitted_attestation_statuses
+        msg := sprintf("Asset token %v attestation status is %v; admitted: %v",
+            [c.token_id, c.attestation_status, concat(", ", asset_policy.admitted_attestation_statuses)])
+    } else := msg if {
+        some c in asset_checks_for(cred)
+        c.assurance_level < asset_min_assurance
+        msg := sprintf("Asset token %v assurance level %v is below %v for this path",
+            [c.token_id, c.assurance_level, asset_min_assurance])
+    } else := "Asset not admitted"
 
     # ── Helper rules ─────────────────────────────────────────────────────
 
@@ -451,6 +571,19 @@ data:
             vp_claims.asset_token_id = verify_result.assetVerification.tokenId
             vp_claims.asset_did = verify_result.assetVerification.assetDid
             vp_claims.asset_current_owner = verify_result.assetVerification.currentOwner
+            -- One entry per asset credential; OPA matches them to credentials by token id.
+            local asset_checks = {}
+            for _, a in ipairs(verify_result.assetVerification.assets or {}) do
+                table.insert(asset_checks, {
+                    token_id = a.tokenId,
+                    active = a.active == true,
+                    attestation_status = a.attestationStatus,
+                    assurance_level = a.assuranceLevel or 0,
+                    controller_matches = a.controllerMatches == true,
+                    asset_did_matches = a.assetDidMatches == true
+                })
+            end
+            vp_claims.asset_checks = asset_checks
         end
 
         core.log.info("DID-ETH VP verification successful for holder: ", vp_claims.holder_did or "unknown")
