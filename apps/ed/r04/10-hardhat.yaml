@@ -28,7 +28,7 @@ spec:
           # Pinned by digest: :dev moves on every push, and the digest is what
           # makes Argo CD roll out a new image. After a push, put the new digest
           # here in a PR (Harbor UI, or the "digest:" line docker push prints).
-          image: docker.ramp.eu/xtrust6g/hardhat-network:dev@sha256:5f3e71e24035f0b6e9998be1020c214a9d0f4f6c2facf41881d00d67cd9ce0bd
+          image: docker.ramp.eu/xtrust6g/hardhat-network:dev@sha256:bbf3534046a7ce4947dc00e3a77a74f64b10853771d8588cc8f641c0d8548c40
           imagePullPolicy: IfNotPresent
           command: ["/app/eth.node.entrypoint.sh"]
           env:
