@@ -3,10 +3,10 @@
 apiVersion: v1
 kind: Service
 metadata:
-  name: xai-redis
+  name: r28-redis
 spec:
   selector:
-    app: xai-redis
+    app: r28-redis
   ports:
     - name: redis
       port: 6379
@@ -15,17 +15,17 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: xai-redis
+  name: r28-redis
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app: xai-redis
+      app: r28-redis
   template:
     metadata:
       labels:
-        app: xai-redis
-        app.kubernetes.io/part-of: xai-manager
+        app: r28-redis
+        app.kubernetes.io/part-of: r28
     spec:
       containers:
         - name: redis

@@ -1,15 +1,15 @@
 # XAI Manager, University of Thessaly.
 # Source: https://github.com/Apostolos-Valiakos/XAI-Manager
 #
-# PostgreSQL 15. On first start it runs init.sql from the xai-db-init
-# SealedSecret: the app's schema plus the admin user (xai-db-init.yaml).
+# PostgreSQL 15. On first start it runs init.sql from the r28-db-init
+# SealedSecret: the app's schema plus the admin user (r28-db-init.yaml).
 apiVersion: v1
 kind: Service
 metadata:
-  name: xai-postgres
+  name: r28-postgres
 spec:
   selector:
-    app: xai-postgres
+    app: r28-postgres
   ports:
     - name: postgres
       port: 5432
@@ -18,18 +18,18 @@ spec:
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
-  name: xai-postgres
+  name: r28-postgres
 spec:
-  serviceName: xai-postgres
+  serviceName: r28-postgres
   replicas: 1
   selector:
     matchLabels:
-      app: xai-postgres
+      app: r28-postgres
   template:
     metadata:
       labels:
-        app: xai-postgres
-        app.kubernetes.io/part-of: xai-manager
+        app: r28-postgres
+        app.kubernetes.io/part-of: r28
     spec:
       containers:
         - name: postgres
@@ -41,7 +41,7 @@ spec:
               value: postgres
             - name: POSTGRES_PASSWORD
               valueFrom:
-                secretKeyRef: { name: xai-secrets, key: POSTGRES_PASSWORD }
+                secretKeyRef: { name: r28-secrets, key: POSTGRES_PASSWORD }
             - name: PGDATA                 # a subfolder: the volume root holds lost+found
               value: /var/lib/postgresql/data/pgdata
           ports:
@@ -65,7 +65,7 @@ spec:
       volumes:
         - name: init
           secret:
-            secretName: xai-db-init
+            secretName: r28-db-init
   volumeClaimTemplates:
     - metadata:
         name: data

@@ -7,7 +7,7 @@
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: xai-manager-data
+  name: r28-data
 spec:
   accessModes: ["ReadWriteOnce"]
   resources:
@@ -17,20 +17,20 @@ spec:
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: xai-manager-settings
+  name: r28-settings
 data:
-  CELERY_BROKER_URL: redis://xai-redis:6379/0
-  CELERY_RESULT_BACKEND: redis://xai-redis:6379/0
+  CELERY_BROKER_URL: redis://r28-redis:6379/0
+  CELERY_RESULT_BACKEND: redis://r28-redis:6379/0
   COOKIE_SECURE: "true"          # the site is served over HTTPS
   MAX_UPLOAD_MB: "2048"          # some models are over 500 MB
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: xai-manager
+  name: r28
 spec:
   selector:
-    app: xai-manager
+    app: r28
   ports:
     - name: http
       port: 80
@@ -39,38 +39,38 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: xai-manager
+  name: r28
 spec:
   replicas: 1
   strategy:
     type: Recreate       # the volume can be mounted by one pod at a time
   selector:
     matchLabels:
-      app: xai-manager
+      app: r28
   template:
     metadata:
       labels:
-        app: xai-manager
-        app.kubernetes.io/part-of: xai-manager
+        app: r28
+        app.kubernetes.io/part-of: r28
     spec:
       containers:
         - name: web
-          image: ghcr.io/apostolos-valiakos/xai-manager:760fd85
+          image: ghcr.io/apostolos-valiakos/r28:760fd85
           env:
             - name: POSTGRES_PASSWORD
               valueFrom:
-                secretKeyRef: { name: xai-secrets, key: POSTGRES_PASSWORD }
+                secretKeyRef: { name: r28-secrets, key: POSTGRES_PASSWORD }
             - name: DATABASE_URL
-              value: postgresql+psycopg2://postgres:$(POSTGRES_PASSWORD)@xai-postgres:5432/XAI
+              value: postgresql+psycopg2://postgres:$(POSTGRES_PASSWORD)@r28-postgres:5432/XAI
             - name: SECRET_KEY
               valueFrom:
-                secretKeyRef: { name: xai-secrets, key: SECRET_KEY }
+                secretKeyRef: { name: r28-secrets, key: SECRET_KEY }
             - name: JWT_SECRET_KEY
               valueFrom:
-                secretKeyRef: { name: xai-secrets, key: JWT_SECRET_KEY }
+                secretKeyRef: { name: r28-secrets, key: JWT_SECRET_KEY }
           envFrom:
             - configMapRef:
-                name: xai-manager-settings
+                name: r28-settings
           ports:
             - containerPort: 5000
           readinessProbe:
@@ -95,23 +95,23 @@ spec:
             - { name: data, mountPath: /app/uploads, subPath: uploads }
             - { name: data, mountPath: /app/reports, subPath: reports }
         - name: worker
-          image: ghcr.io/apostolos-valiakos/xai-manager:760fd85
+          image: ghcr.io/apostolos-valiakos/r28:760fd85
           command: ["celery", "-A", "app.celery", "worker", "--loglevel=info", "--concurrency=1"]
           env:
             - name: POSTGRES_PASSWORD
               valueFrom:
-                secretKeyRef: { name: xai-secrets, key: POSTGRES_PASSWORD }
+                secretKeyRef: { name: r28-secrets, key: POSTGRES_PASSWORD }
             - name: DATABASE_URL
-              value: postgresql+psycopg2://postgres:$(POSTGRES_PASSWORD)@xai-postgres:5432/XAI
+              value: postgresql+psycopg2://postgres:$(POSTGRES_PASSWORD)@r28-postgres:5432/XAI
             - name: SECRET_KEY
               valueFrom:
-                secretKeyRef: { name: xai-secrets, key: SECRET_KEY }
+                secretKeyRef: { name: r28-secrets, key: SECRET_KEY }
             - name: JWT_SECRET_KEY
               valueFrom:
-                secretKeyRef: { name: xai-secrets, key: JWT_SECRET_KEY }
+                secretKeyRef: { name: r28-secrets, key: JWT_SECRET_KEY }
           envFrom:
             - configMapRef:
-                name: xai-manager-settings
+                name: r28-settings
           resources:
             requests:
               cpu: 250m
@@ -125,23 +125,23 @@ spec:
       volumes:
         - name: data
           persistentVolumeClaim:
-            claimName: xai-manager-data
+            claimName: r28-data
 ---
 # Public address. HTTPS is handled in front of the cluster.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: xai-manager
+  name: r28
 spec:
   ingressClassName: traefik
   rules:
-    - host: uth-xai-manager-xtrust-6g.eurodyn.com
+    - host: uth-r28-xtrust-6g.eurodyn.com
       http:
         paths:
           - path: /
             pathType: Prefix
             backend:
               service:
-                name: xai-manager
+                name: r28
                 port:
                   number: 80

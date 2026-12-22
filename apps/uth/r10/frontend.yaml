@@ -1,14 +1,14 @@
 # PENM web UI: the Nuxt static build served by nginx (root Dockerfile).
 # nginx also forwards /api/ to the backend, so the whole app uses one hostname.
-# The image was built with API_BASE_URL=https://uth-penm-xtrust-6g.eurodyn.com/api;
+# The image was built with API_BASE_URL=https://uth-r10-xtrust-6g.eurodyn.com/api;
 # the same values are given here for nginx's Content-Security-Policy.
 apiVersion: v1
 kind: Service
 metadata:
-  name: penm-frontend
+  name: r10-frontend
 spec:
   selector:
-    app: penm-frontend
+    app: r10-frontend
   ports:
     - name: http
       port: 80
@@ -17,28 +17,28 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: penm-frontend
+  name: r10-frontend
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app: penm-frontend
+      app: r10-frontend
   template:
     metadata:
       labels:
-        app: penm-frontend
-        app.kubernetes.io/part-of: penm
+        app: r10-frontend
+        app.kubernetes.io/part-of: r10
     spec:
       containers:
         - name: frontend
-          image: ghcr.io/apostolos-valiakos/penm-frontend:f1a5146
+          image: ghcr.io/apostolos-valiakos/r10-frontend:354b82a
           env:
             - name: API_BASE_URL
-              value: https://uth-penm-xtrust-6g.eurodyn.com/api
+              value: https://uth-r10-xtrust-6g.eurodyn.com/api
             - name: WS_URL                  # Real Time page: not supported on this cluster
               value: wss://sensor.invalid
             - name: BACKEND_UPSTREAM
-              value: http://penm-backend:5555
+              value: http://r10-backend:5555
           ports:
             - containerPort: 80
           readinessProbe:
@@ -55,17 +55,17 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: penm
+  name: r10
 spec:
   ingressClassName: traefik
   rules:
-    - host: uth-penm-xtrust-6g.eurodyn.com
+    - host: uth-r10-xtrust-6g.eurodyn.com
       http:
         paths:
           - path: /
             pathType: Prefix
             backend:
               service:
-                name: penm-frontend
+                name: r10-frontend
                 port:
                   number: 80
