@@ -1,0 +1,73 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: drm-api-web
+spec:
+  selector:
+    app: drm-api-web
+  ports:
+  - name: http
+    port: 5000
+    targetPort: 5000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: drm-api-web
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: drm-api-web
+  template:
+    metadata:
+      labels:
+        app: drm-api-web
+    spec:
+      containers:
+      - name: drm-api-web
+        image: docker.ramp.eu/xtrust6g/drm-backend@sha256:008e526ba67a6d5dcd4eaa15d6f638fba19110190a054815819daadeecef58dd
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 5000
+          protocol: TCP
+        startupProbe:
+          httpGet:
+            path: /healthz
+            port: 5000
+          periodSeconds: 2
+          failureThreshold: 30
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: 5000
+          periodSeconds: 5
+          timeoutSeconds: 2
+          failureThreshold: 3
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 5000
+          periodSeconds: 10
+          timeoutSeconds: 2
+          failureThreshold: 3
+        envFrom:
+        - configMapRef:
+            name: drm-api-config
+        env:
+        - name: ACTIVEMQ_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: drm-backend-broker
+              key: username
+        - name: ACTIVEMQ_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: drm-backend-broker
+              key: password
+        resources:
+          limits:
+            memory: 2Gi
+      restartPolicy: Always
+  strategy:
+    type: Recreate

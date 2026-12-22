@@ -1,0 +1,112 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: drm-ui
+spec:
+  selector:
+    app: drm-ui-combined
+  ports:
+  - name: web
+    port: 3000
+    targetPort: 3000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: drm-ui-combined
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: drm-ui-combined
+  template:
+    metadata:
+      labels:
+        app: drm-ui-combined
+    spec:
+      containers:
+      - name: drm-ui-neo4j
+        image: docker.ramp.eu/xtrust6g/drm-ui-neo4j@sha256:4b540e53c763e7eda30816f236c0c1d7df05ee8a12c438de0cdaa7b96d1b8858
+        imagePullPolicy: IfNotPresent
+        args:
+        - neo4j
+        - console
+        ports:
+        - containerPort: 7474
+          protocol: TCP
+        - containerPort: 7687
+          protocol: TCP
+        envFrom:
+        - configMapRef:
+            name: drm-ui-config
+        env:
+        - name: NEO4J_AUTH
+          valueFrom:
+            secretKeyRef:
+              name: drm-ui-credentials
+              key: neo4j-auth
+        - name: BUS_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: drm-ui-listener-broker
+              key: username
+        - name: BUS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: drm-ui-listener-broker
+              key: password
+        resources:
+          limits:
+            memory: 2Gi
+        readinessProbe:
+          tcpSocket:
+            port: 7687
+          periodSeconds: 5
+      - name: drm-ui-api
+        image: docker.ramp.eu/xtrust6g/drm-ui-api@sha256:3d44372188962f1b8357db1375318d8a6e3947592660cfcbaea3a7b1135bcacd
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 4001
+          protocol: TCP
+        envFrom:
+        - configMapRef:
+            name: drm-ui-config
+        env:
+        - name: NEO4J_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: drm-ui-credentials
+              key: neo4j-password
+        - name: BUS_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: drm-ui-api-broker
+              key: username
+        - name: BUS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: drm-ui-api-broker
+              key: password
+        resources:
+          limits:
+            memory: 768Mi
+        readinessProbe:
+          tcpSocket:
+            port: 4001
+          periodSeconds: 5
+      - name: drm-ui-web-app
+        image: docker.ramp.eu/xtrust6g/drm-ui-web-app@sha256:9941232361f351331f48e60fb63f9aa015f8b3c589dba578f9a1ad6370834da2
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 3000
+          protocol: TCP
+        envFrom:
+        - configMapRef:
+            name: drm-ui-config
+        readinessProbe:
+          tcpSocket:
+            port: 3000
+          periodSeconds: 5
+      restartPolicy: Always
+  strategy:
+    type: Recreate
