@@ -2,14 +2,14 @@
 # Source: https://github.com/Apostolos-Valiakos/network-analyzer
 #
 # PostgreSQL 14 + TimescaleDB, as in the project's docker-compose.yml.
-# Its password comes from the penm-secrets SealedSecret (penm-secrets.yaml).
+# Its password comes from the r10-secrets SealedSecret (r10-secrets.yaml).
 apiVersion: v1
 kind: Service
 metadata:
-  name: penm-postgres
+  name: r10-postgres
 spec:
   selector:
-    app: penm-postgres
+    app: r10-postgres
   ports:
     - name: postgres
       port: 5432
@@ -18,18 +18,18 @@ spec:
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
-  name: penm-postgres
+  name: r10-postgres
 spec:
-  serviceName: penm-postgres
+  serviceName: r10-postgres
   replicas: 1
   selector:
     matchLabels:
-      app: penm-postgres
+      app: r10-postgres
   template:
     metadata:
       labels:
-        app: penm-postgres
-        app.kubernetes.io/part-of: penm
+        app: r10-postgres
+        app.kubernetes.io/part-of: r10
     spec:
       containers:
         - name: postgres
@@ -41,7 +41,7 @@ spec:
               value: postgres
             - name: POSTGRES_PASSWORD
               valueFrom:
-                secretKeyRef: { name: penm-secrets, key: DB_PASSWORD }
+                secretKeyRef: { name: r10-secrets, key: DB_PASSWORD }
             - name: PGDATA                 # a subfolder: the volume root holds lost+found
               value: /var/lib/postgresql/data/pgdata
           ports:
